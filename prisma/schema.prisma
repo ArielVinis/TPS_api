@@ -1,0 +1,162 @@
+// TPS.AI — Schema para Terapia Ocupacional (processamento e integração sensorial)
+// Prisma: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "./generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---- Auth (better-auth) ----
+
+model User {
+  id            String    @id
+  name          String
+  email         String
+  emailVerified Boolean   @default(false)
+  image         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  sessions      Session[]
+  accounts      Account[]
+  patients      Patient[]
+
+  @@unique([email])
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([token])
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+// ---- Domínio TPS.AI (TO) ----
+
+model Patient {
+  id                      String                   @id @default(uuid())
+  userId                  String
+  user                    User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name                    String
+  notes                   String?                  // Observações gerais do caso (opcional)
+  isActive                Boolean                  @default(true)
+  createdAt               DateTime                 @default(now()) @db.Timestamptz()
+  updatedAt               DateTime                 @updatedAt @db.Timestamptz()
+  structuredAssessments  StructuredAssessment[]
+  unstructuredObservations UnstructuredObservation[]
+  aiResponses             AiResponse[]
+
+  @@index([userId])
+  @@index([userId, isActive])
+  @@map("patient")
+}
+
+/// Tipos de avaliação / protocolos (ex.: SPM, SPM-P, EASI, Sensory Profile).
+model Protocol {
+  id                    String                 @id @default(uuid())
+  name                  String                 // ex: "SPM", "SPM-P", "EASI"
+  description           String?
+  slug                  String?                // ex: "spm", "easi" — para referência na IA
+  isActive              Boolean                @default(true)
+  createdAt             DateTime               @default(now()) @db.Timestamptz()
+  updatedAt             DateTime               @updatedAt @db.Timestamptz()
+  structuredAssessments StructuredAssessment[]
+
+  @@unique([slug])
+  @@index([isActive])
+  @@map("protocol")
+}
+
+/// Avaliação estruturada: uma instância de um protocolo preenchido para um paciente (itens e escores).
+model StructuredAssessment {
+  id         String    @id @default(uuid())
+  patientId  String
+  patient    Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  protocolId String
+  protocol   Protocol  @relation(fields: [protocolId], references: [id], onDelete: Restrict)
+  payload    Json      // Itens, escores, subescalas — estrutura flexível por protocolo
+  assessedAt DateTime  @db.Timestamptz() // Data da avaliação
+  createdAt  DateTime  @default(now()) @db.Timestamptz()
+  updatedAt  DateTime  @updatedAt @db.Timestamptz()
+
+  @@index([patientId])
+  @@index([patientId, assessedAt])
+  @@map("structured_assessment")
+}
+
+/// Observação não estruturada: registro de sessão/dinâmicas em ambiente livre (texto livre).
+model UnstructuredObservation {
+  id        String   @id @default(uuid())
+  patientId String
+  patient   Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  content   String   @db.Text
+  observedAt DateTime @db.Timestamptz()
+  tags      String?  // Opcional: ex. "vestibular,circuito" para filtros futuros
+  createdAt DateTime @default(now()) @db.Timestamptz()
+  updatedAt DateTime @updatedAt @db.Timestamptz()
+
+  @@index([patientId])
+  @@index([patientId, observedAt])
+  @@map("unstructured_observation")
+}
+
+/// Retorno da IA: hipóteses, atividades sugeridas e escalas sugeridas (versionado por solicitação).
+model AiResponse {
+  id              String   @id @default(uuid())
+  patientId       String
+  patient         Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  inputSummary    String?  @db.Text // Resumo do contexto enviado à IA (opcional, para auditoria)
+  hypotheses      String   @db.Text
+  activitiesJson  String?  @db.Text // JSON array de atividades sugeridas
+  scalesJson      String?  @db.Text // JSON array de escalas sugeridas
+  createdAt       DateTime @default(now()) @db.Timestamptz()
+
+  @@index([patientId])
+  @@index([patientId, createdAt])
+  @@map("ai_response")
+}
